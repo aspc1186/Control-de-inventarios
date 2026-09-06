@@ -3976,6 +3976,21 @@ function _sfPackingCloudAction(action, payload) {
     });
   });
 }
+function _sfDespachoCloudAction(action, payload) {
+  var row = _wmsAttachEmpresa(Object.assign({}, payload || {}));
+  var url = _wmsResourceUrl('despachos') + '&action=' + encodeURIComponent(action);
+  if (row.id) url += '&id=' + encodeURIComponent(row.id);
+  return fetch(url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(row)
+  }).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if (!r.ok || !j.ok) throw new Error(j.error || 'No fue posible sincronizar Despacho');
+      return j;
+    });
+  });
+}
 function _wmsPull(recurso, saveFn, done) {
   if (window['_wmsFetching_' + recurso]) return;
   window['_wmsFetching_' + recurso] = true;
@@ -5216,41 +5231,46 @@ function _finalizarDespacho() {
     created_at:      new Date().toISOString(),
   };
 
-  // Guardar despacho
-  var despachos = DB_despachos_load();
-  despachos.unshift(despacho);
-  DB_despachos_save(despachos);
+  showToast('Confirmando despacho en la nube...', 'blue');
+  _sfDespachoCloudAction('finish', despacho).then(function(res){
+    despacho = Object.assign({}, despacho, res.data || {});
 
-  // Actualizar estado del packing
-  var packings = DB_packing_load();
-  var pIdx = packings.findIndex(function(p){ return p.id===packingId; });
-  if (pIdx >= 0) {
-    packings[pIdx].estado       = 'DESPACHADO';
-    packings[pIdx].despacho_id  = despacho.id;
-    packings[pIdx].numero_guia  = numGuia;
-    DB_packing_save(packings);
-  }
+    var despachos = DB_despachos_load();
+    if (!despachos.find(function(d){ return d.id === despacho.id; })) despachos.unshift(despacho);
+    DB_despachos_save(despachos);
 
-  // Registrar guía si no existía
-  var guias = DB_guias_load();
-  if (!guias.find(function(g){ return g.numero_guia===numGuia; })) {
-    guias.unshift({
-      id: uid(), numero_guia: numGuia, transportadora: trans,
-      fecha_despacho: fecha, packing_id: packingId,
-      packing_codigo: pack?pack.codigo:null, cliente: pack?pack.cliente:null,
-      conductor: despacho.conductor, placa: despacho.placa,
-      url_seguimiento: despacho.url_seguimiento, estado: 'ACTIVA',
-      created_at: new Date().toISOString(),
-    });
-    DB_guias_save(guias);
-  }
+    var packings = DB_packing_load();
+    var pIdx = packings.findIndex(function(p){ return p.id===packingId; });
+    if (pIdx >= 0) {
+      packings[pIdx].estado       = 'DESPACHADO';
+      packings[pIdx].despacho_id  = despacho.id;
+      packings[pIdx].numero_guia  = numGuia;
+      packings[pIdx].transportadora = trans;
+      DB_packing_save(packings);
+    }
 
-  auditLog('DESPACHO_COMPLETADO', numGuia+' | '+trans+' | '+(pack&&pack.codigo), SESSION.user&&SESSION.user.nombre);
-  _registrarAuditoriaTecnica('INFO','Despacho', null, 'Despacho: '+numGuia+' ('+trans+') · evidencias: '+evidencias.length, 'Estado → DESPACHADO');
-  closeModal();
-  _packTab = 'despacho';
-  _renderPackTabContent();
-  showToast('✅ Despacho confirmado — Guía '+numGuia+' ('+trans+')','green');
+    var guias = DB_guias_load();
+    if (!guias.find(function(g){ return g.numero_guia===numGuia; })) {
+      guias.unshift(res.guia || {
+        id: uid(), numero_guia: numGuia, transportadora: trans,
+        fecha_despacho: fecha, packing_id: packingId,
+        packing_codigo: pack?pack.codigo:null, cliente: pack?pack.cliente:null,
+        conductor: despacho.conductor, placa: despacho.placa,
+        url_seguimiento: despacho.url_seguimiento, estado: 'ACTIVA',
+        created_at: new Date().toISOString(),
+      });
+      DB_guias_save(guias);
+    }
+
+    auditLog('DESPACHO_COMPLETADO', numGuia+' | '+trans+' | '+(pack&&pack.codigo), SESSION.user&&SESSION.user.nombre);
+    _registrarAuditoriaTecnica('INFO','Despacho', null, 'Despacho: '+numGuia+' ('+trans+') · evidencias: '+evidencias.length, 'Estado → DESPACHADO');
+    closeModal();
+    _packTab = 'despacho';
+    _renderPackTabContent();
+    showToast('✅ Despacho confirmado — Guía '+numGuia+' ('+trans+')','green');
+  }).catch(function(err){
+    showToast('No se pudo confirmar despacho: ' + err.message, 'red');
+  });
 }
 
 /* ══════════════════════════════════════════════════════════════════════════

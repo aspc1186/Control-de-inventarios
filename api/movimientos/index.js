@@ -760,6 +760,89 @@ module.exports = async (req, res) => {
     }
   }
 
+  if (recurso === 'despachos' && req.query.action) {
+    try {
+      await ensureWmsOperaciones(sql);
+      if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed' });
+
+      const action = String(req.query.action || '').toLowerCase();
+      const body = req.body || {};
+      const id = text(req.query.id || body.id) || randomUUID();
+      const empresaId = text(req.query.empresa_id || body.empresa_id);
+      const numeroGuia = text(body.numero_guia || body.guia);
+      const transportadora = text(body.transportadora);
+      const fechaDespacho = text(body.fecha_despacho || body.fecha);
+      const evidencias = Array.isArray(body.evidencias) ? body.evidencias.filter(Boolean) : [];
+      const obsEvidencia = text(body.obs_evidencia || body.observacion_evidencia || body.observacion, '');
+      if (action !== 'finish' && action !== 'confirm') return res.status(400).json({ ok: false, error: 'accion de despacho no soportada' });
+      if (!numeroGuia) return res.status(400).json({ ok: false, error: 'numero_guia requerido' });
+      if (!transportadora) return res.status(400).json({ ok: false, error: 'transportadora requerida' });
+      if (!fechaDespacho) return res.status(400).json({ ok: false, error: 'fecha_despacho requerida' });
+      if (!evidencias.length && !obsEvidencia) return res.status(400).json({ ok: false, error: 'evidencia requerida' });
+
+      const data = {
+        ...body,
+        id,
+        empresa_id: empresaId || body.empresa_id || null,
+        numero_guia: numeroGuia,
+        transportadora,
+        fecha_despacho: fechaDespacho,
+        evidencias,
+        obs_evidencia: obsEvidencia,
+        estado: 'DESPACHADO',
+        despachado_por: text(body.despachado_por || body.usuario, 'Sistema'),
+        created_at: body.created_at || new Date().toISOString()
+      };
+
+      const existing = await sql`SELECT id FROM wms_operaciones WHERE recurso='despachos' AND id=${id} LIMIT 1`;
+      if (existing.length) {
+        await sql`UPDATE wms_operaciones SET estado='DESPACHADO', empresa_id=${data.empresa_id}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+      } else {
+        await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${id}, 'despachos', 'DESPACHADO', ${data.empresa_id}, ${JSON.stringify(data)}::jsonb, NOW(), NOW())`;
+      }
+
+      if (data.packing_id) {
+        const packingRows = empresaId && empresaId !== '__SA__'
+          ? await sql`SELECT id, data FROM wms_operaciones WHERE recurso='packing' AND id=${data.packing_id} AND empresa_id=${empresaId} LIMIT 1`
+          : await sql`SELECT id, data FROM wms_operaciones WHERE recurso='packing' AND id=${data.packing_id} LIMIT 1`;
+        if (packingRows.length) {
+          const packingData = packingRows[0].data && typeof packingRows[0].data === 'object' ? packingRows[0].data : {};
+          const nextPacking = { ...packingData, estado: 'DESPACHADO', despacho_id: id, numero_guia: numeroGuia, transportadora, fecha_despacho: fechaDespacho };
+          await sql`UPDATE wms_operaciones SET estado='DESPACHADO', data=${JSON.stringify(nextPacking)}::jsonb, updated_at=NOW() WHERE recurso='packing' AND id=${data.packing_id}`;
+        }
+      }
+
+      const guiaId = text(body.guia_id) || `GUIA-${numeroGuia}`;
+      const guia = {
+        id: guiaId,
+        numero_guia: numeroGuia,
+        transportadora,
+        fecha_despacho: fechaDespacho,
+        packing_id: data.packing_id || null,
+        packing_codigo: data.packing_codigo || null,
+        cliente: data.cliente || null,
+        conductor: data.conductor || '',
+        placa: data.placa || '',
+        url_seguimiento: data.url_seguimiento || '',
+        foto_guia: data.foto_guia || null,
+        estado: 'ACTIVA',
+        empresa_id: data.empresa_id,
+        created_at: new Date().toISOString()
+      };
+      const guiaExisting = await sql`SELECT id FROM wms_operaciones WHERE recurso='guias' AND id=${guiaId} LIMIT 1`;
+      if (guiaExisting.length) {
+        await sql`UPDATE wms_operaciones SET estado='ACTIVA', empresa_id=${data.empresa_id}, data=${JSON.stringify(guia)}::jsonb, updated_at=NOW() WHERE id=${guiaId}`;
+      } else {
+        await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${guiaId}, 'guias', 'ACTIVA', ${data.empresa_id}, ${JSON.stringify(guia)}::jsonb, NOW(), NOW())`;
+      }
+
+      return res.status(200).json({ ok: true, id, data, guia });
+    } catch (err) {
+      console.error('[despachos via movimientos]', err.message);
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  }
+
   // ── GET ──────────────────────────────────────────────────────────────────
   if (['pedidos','clientes','picking','packing','guias','despachos','remisiones','auditoria','seguridad'].includes(recurso)) {
     try {
