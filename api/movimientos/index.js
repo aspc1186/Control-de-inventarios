@@ -387,6 +387,8 @@ module.exports = async (req, res) => {
   if (recurso === 'traslados') {
     try {
       await ensureTraslados(sql);
+      await ensureMovimientos(sql);
+      await ensureRecepcionArticulos(sql);
       if (req.method === 'GET') {
         const { empresa_id, limit = 1000 } = req.query;
         const lim = Math.min(Number(limit) || 1000, 5000);
@@ -400,15 +402,46 @@ module.exports = async (req, res) => {
         if (!body.sku) return res.status(400).json({ ok: false, error: 'sku requerido' });
         const qty = Number(body.cantidad || 0);
         if (!qty || qty <= 0) return res.status(400).json({ ok: false, error: 'cantidad debe ser > 0' });
+        const skuUp = text(body.sku).toUpperCase();
+        const empresaId = text(body.empresa_id);
+        const destinoRaw = text(body.destino, '');
+        const destinoCheck = validateMotoPartsLocation(destinoRaw);
+        if (!destinoCheck.ok && /^[A-Z0-9]+-[A-Z0-9-]+$|^FANALCA$|^SOLTRECH/i.test(destinoRaw)) {
+          return res.status(400).json({ ok: false, error: destinoCheck.message });
+        }
+        const destinoFinal = destinoCheck.ok ? destinoCheck.code : destinoRaw;
+        const found = empresaId && empresaId !== '__SA__'
+          ? await sql`SELECT sku, nombre, stock, stock_reservado, ubicacion, ubicacion_motoparts, empresa_id FROM articulos WHERE sku=${skuUp} AND empresa_id=${empresaId} LIMIT 1`
+          : await sql`SELECT sku, nombre, stock, stock_reservado, ubicacion, ubicacion_motoparts, empresa_id FROM articulos WHERE sku=${skuUp} LIMIT 1`;
+        if (!found.length) return res.status(404).json({ ok: false, error: `SKU ${skuUp} no encontrado` });
+        const art = found[0];
+        const stock = Number(art.stock || 0);
+        const reservado = Number(art.stock_reservado || 0);
+        const disponible = Math.max(0, stock - reservado);
+        if (qty > disponible) return res.status(400).json({ ok: false, error: `Stock insuficiente. Disponible: ${disponible}` });
         const t = nowParts();
         const id = text(body.id) || randomUUID();
         const rows = await sql`
           INSERT INTO traslados (id, sku, nombre, cantidad, origen, destino, usuario, observacion, empresa_id, fecha, hora, created_at)
-          VALUES (${id}, ${text(body.sku).toUpperCase()}, ${text(body.nombre)}, ${qty}, ${text(body.origen)}, ${text(body.destino)},
+          VALUES (${id}, ${skuUp}, ${text(body.nombre, art.nombre)}, ${qty}, ${text(body.origen || art.ubicacion_motoparts || art.ubicacion)}, ${destinoFinal},
                   ${text(body.usuario, 'Sistema')}, ${text(body.observacion)}, ${text(body.empresa_id)},
                   ${text(body.fecha, t.fecha)}, ${text(body.hora, t.hora)}, NOW())
           RETURNING *`;
-        return res.status(200).json({ ok: true, id: rows[0].id, data: rows[0] });
+        const updated = await sql`
+          UPDATE articulos
+          SET ubicacion=${destinoFinal}, ubicacion_motoparts=${destinoFinal}, updated_at=NOW()
+          WHERE sku=${skuUp}
+          RETURNING *`;
+        await sql`
+          INSERT INTO movimientos
+            (tipo, sku, articulo, cantidad, stock_anterior, stock_resultante,
+             usuario, observacion, proveedor, factura, area, empresa_id, fecha, hora)
+          VALUES (
+            'TRASLADO', ${skuUp}, ${art.nombre || skuUp}, ${qty}, ${stock}, ${stock},
+            ${text(body.usuario, 'Sistema')}, ${text(body.observacion, `Traslado ${art.ubicacion_motoparts || art.ubicacion || 'SIN UBICACION'} -> ${destinoFinal}`)},
+            null, ${id}, 'TRASLADOS', ${empresaId || art.empresa_id || null}, ${text(body.fecha, t.fecha)}, ${text(body.hora, t.hora)}
+          )`;
+        return res.status(200).json({ ok: true, id: rows[0].id, data: rows[0], articulo: updated[0] });
       }
       return res.status(405).json({ ok: false, error: 'Method not allowed' });
     } catch (err) {
