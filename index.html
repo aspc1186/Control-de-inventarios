@@ -22597,6 +22597,17 @@ body:not(.app-mode) #login-view .login-right .card {
       if (!map[loc]) map[loc] = [];
       map[loc].push(it);
     });
+    (window._sfMotoMotorcycleRows || []).forEach(function(m){
+      var loc = norm(m && (m.ubicacion_actual || m.ubicacion || 'FANALCA'));
+      if (!loc) return;
+      if (!map[loc]) map[loc] = [];
+      map[loc].push(Object.assign({}, m, {
+        sku: m.vin,
+        nombre: [m.marca, m.linea, m.modelo, m.anio_modelo, m.cilindraje].filter(Boolean).join(' ') || 'Motocicleta',
+        categoria: 'MOTOCICLETA',
+        ubicacion_motoparts: loc
+      }));
+    });
     (window._sfMotoLocations || []).forEach(function(loc){
       var code = norm(loc && loc.codigo);
       if (code && !map[code]) map[code] = [];
@@ -22728,9 +22739,21 @@ body:not(.app-mode) #login-view .login-right .card {
   };
   window._sfMotoRefreshLocations = function(){
     var id = companyId();
-    var url = '/api/ubicaciones?mode=motoparts' + (id && id !== '__SA__' ? '&empresa_id=' + encodeURIComponent(id) : '');
-    fetch(url).then(function(r){ return r.ok ? r.json() : null; }).then(function(res){
-      window._sfMotoLocations = res && Array.isArray(res.data) ? res.data : [];
+    var qs = id && id !== '__SA__' ? '&empresa_id=' + encodeURIComponent(id) : '';
+    var locUrl = '/api/ubicaciones?mode=motoparts' + qs;
+    var motoUrl = '/api/articulos?mode=motorcycles&limit=1000' + qs;
+    var artUrl = '/api/articulos?limit=5000' + qs;
+    Promise.all([
+      fetch(locUrl).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
+      fetch(motoUrl).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
+      fetch(artUrl).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; })
+    ]).then(function(all){
+      var locRes = all[0], motoRes = all[1], artRes = all[2];
+      window._sfMotoLocations = locRes && Array.isArray(locRes.data) ? locRes.data : [];
+      window._sfMotoMotorcycleRows = motoRes && Array.isArray(motoRes.data) ? motoRes.data : [];
+      if (artRes && Array.isArray(artRes.data)) {
+        try { _invItems = artRes.data; if (typeof saveItems === 'function') saveItems(artRes.data); } catch(e) {}
+      }
       renderMotoLocations();
     }).catch(function(){ renderMotoLocations(); });
   };
