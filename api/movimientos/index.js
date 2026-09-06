@@ -71,6 +71,7 @@ async function ensureRecepcionArticulos(sql) {
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS stock_reservado NUMERIC(12,2) DEFAULT 0`;
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS metodo_seguridad TEXT DEFAULT 'automatico'`;
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS ultima_entrada TEXT`;
+  await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS ultima_salida TEXT`;
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS codigo_barras TEXT DEFAULT ''`;
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS empresa_id TEXT`;
   await sql`ALTER TABLE articulos ADD COLUMN IF NOT EXISTS estado TEXT DEFAULT 'Activo'`;
@@ -158,6 +159,76 @@ function normalizeCompraItems(items) {
     total: Number(it.total || (Number(it.cantidad || 0) * Number(it.costo || 0))),
     ubicacion: text(it.ubicacion || it.ubicacion_motoparts, '')
   })).filter((it) => it.sku && it.cantidad > 0);
+}
+
+function normalizePickingLines(lines) {
+  if (!Array.isArray(lines)) return [];
+  return lines.map((line) => {
+    const sku = text(line.sku || line.codigo, '');
+    const cantidad = Number(line.cantidad || line.qty || 0);
+    const contado = Number(line.contado || line.pickeado || 0);
+    return {
+      ...line,
+      sku: sku.toUpperCase(),
+      codigo: sku.toUpperCase(),
+      nombre: text(line.nombre || line.articulo, sku.toUpperCase()),
+      cantidad,
+      contado: Math.max(0, Math.min(cantidad, contado)),
+      ubicacion: text(line.ubicacion || line.ubicacion_motoparts, ''),
+      estado: text(line.estado, contado >= cantidad && cantidad > 0 ? 'COMPLETADO' : 'PENDIENTE')
+    };
+  }).filter((line) => line.sku && line.cantidad > 0);
+}
+
+async function findArticuloForPicking(sql, sku, empresaId) {
+  if (empresaId && empresaId !== '__SA__') {
+    return sql`
+      SELECT sku, nombre, stock, stock_reservado, ubicacion, ubicacion_motoparts, empresa_id
+      FROM articulos
+      WHERE sku=${sku} AND empresa_id=${empresaId} AND COALESCE(estado,'Activo') <> 'Inactivo'
+      LIMIT 1`;
+  }
+  return sql`
+    SELECT sku, nombre, stock, stock_reservado, ubicacion, ubicacion_motoparts, empresa_id
+    FROM articulos
+    WHERE sku=${sku} AND COALESCE(estado,'Activo') <> 'Inactivo'
+    LIMIT 1`;
+}
+
+async function updateArticuloReserva(sql, sku, empresaId, delta) {
+  if (empresaId && empresaId !== '__SA__') {
+    return sql`
+      UPDATE articulos
+      SET stock_reservado=GREATEST(0, COALESCE(stock_reservado,0) + ${delta}), updated_at=NOW()
+      WHERE sku=${sku} AND empresa_id=${empresaId}
+      RETURNING sku, stock, stock_reservado, empresa_id`;
+  }
+  return sql`
+    UPDATE articulos
+    SET stock_reservado=GREATEST(0, COALESCE(stock_reservado,0) + ${delta}), updated_at=NOW()
+    WHERE sku=${sku}
+    RETURNING sku, stock, stock_reservado, empresa_id`;
+}
+
+async function finishArticuloPicking(sql, sku, empresaId, qty) {
+  if (empresaId && empresaId !== '__SA__') {
+    return sql`
+      UPDATE articulos
+      SET stock=GREATEST(0, COALESCE(stock,0) - ${qty}),
+          stock_reservado=GREATEST(0, COALESCE(stock_reservado,0) - ${qty}),
+          ultima_salida=NOW()::text,
+          updated_at=NOW()
+      WHERE sku=${sku} AND empresa_id=${empresaId}
+      RETURNING sku, nombre, stock, stock_reservado, empresa_id`;
+  }
+  return sql`
+    UPDATE articulos
+    SET stock=GREATEST(0, COALESCE(stock,0) - ${qty}),
+        stock_reservado=GREATEST(0, COALESCE(stock_reservado,0) - ${qty}),
+        ultima_salida=NOW()::text,
+        updated_at=NOW()
+    WHERE sku=${sku}
+    RETURNING sku, nombre, stock, stock_reservado, empresa_id`;
 }
 
 module.exports = async (req, res) => {
@@ -446,6 +517,135 @@ module.exports = async (req, res) => {
       return res.status(405).json({ ok: false, error: 'Method not allowed' });
     } catch (err) {
       console.error('[traslados via movimientos]', err.message);
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  }
+
+  if (recurso === 'picking' && req.query.action) {
+    try {
+      await ensureWmsOperaciones(sql);
+      await ensureMovimientos(sql);
+      await ensureRecepcionArticulos(sql);
+      if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed' });
+
+      const action = String(req.query.action || '').toLowerCase();
+      const body = req.body || {};
+      const id = text(req.query.id || body.id);
+      const empresaId = text(req.query.empresa_id || body.empresa_id);
+      const usuario = text(body.usuario, 'Sistema');
+      const { fecha, hora } = nowParts();
+      if (!id) return res.status(400).json({ ok: false, error: 'id requerido' });
+
+      const existingRows = empresaId && empresaId !== '__SA__'
+        ? await sql`SELECT id, estado, empresa_id, data FROM wms_operaciones WHERE recurso='picking' AND id=${id} AND empresa_id=${empresaId} LIMIT 1`
+        : await sql`SELECT id, estado, empresa_id, data FROM wms_operaciones WHERE recurso='picking' AND id=${id} LIMIT 1`;
+      const existing = existingRows[0] || null;
+      const existingData = existing && existing.data && typeof existing.data === 'object' ? existing.data : {};
+      const baseData = { ...existingData, ...body, id };
+      const lines = normalizePickingLines(body.lineas || existingData.lineas);
+      if (!lines.length && ['start','finish','cancel'].includes(action)) {
+        return res.status(400).json({ ok: false, error: 'lineas requeridas' });
+      }
+
+      if (action === 'start') {
+        if (existingData.reservado_en_nube && ['EN_PROCESO','COMPLETADO'].includes(String(existing.estado || existingData.estado || '').toUpperCase())) {
+          return res.status(200).json({ ok: true, id, alreadyReserved: true, data: { ...existingData, id, estado: existing.estado || existingData.estado } });
+        }
+
+        const validated = [];
+        for (const line of lines) {
+          const found = await findArticuloForPicking(sql, line.sku, empresaId);
+          if (!found.length) return res.status(404).json({ ok: false, error: `SKU ${line.sku} no encontrado` });
+          const art = found[0];
+          const stock = Number(art.stock || 0);
+          const reservado = Number(art.stock_reservado || 0);
+          const disponible = Math.max(0, stock - reservado);
+          if (line.cantidad > disponible) {
+            return res.status(400).json({ ok: false, error: `Stock insuficiente para ${line.sku}. Disponible: ${disponible}` });
+          }
+          validated.push({ ...line, nombre: line.nombre || art.nombre || line.sku, ubicacion: line.ubicacion || art.ubicacion_motoparts || art.ubicacion || '' });
+        }
+
+        for (const line of validated) {
+          await updateArticuloReserva(sql, line.sku, empresaId, line.cantidad);
+        }
+
+        const data = {
+          ...baseData,
+          id,
+          empresa_id: empresaId || baseData.empresa_id || null,
+          estado: 'EN_PROCESO',
+          lineas: validated,
+          reservado_en_nube: true,
+          operario: usuario,
+          inicio_en: baseData.inicio_en || new Date().toISOString()
+        };
+        if (existing) {
+          await sql`UPDATE wms_operaciones SET estado='EN_PROCESO', empresa_id=${data.empresa_id}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        } else {
+          await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${id}, 'picking', 'EN_PROCESO', ${data.empresa_id}, ${JSON.stringify(data)}::jsonb, NOW(), NOW())`;
+        }
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'line') {
+        const sku = text(body.sku || body.codigo, '').toUpperCase();
+        const lineas = normalizePickingLines(baseData.lineas).map((line) => {
+          if (line.sku !== sku) return line;
+          const contado = Math.max(0, Math.min(line.cantidad, Number(body.contado || body.cantidad_recogida || line.cantidad)));
+          return { ...line, contado, estado: contado >= line.cantidad ? 'COMPLETADO' : 'PARCIAL', usuario };
+        });
+        const data = { ...baseData, lineas, estado: text(baseData.estado, 'EN_PROCESO') };
+        await sql`UPDATE wms_operaciones SET estado=${data.estado}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'finish') {
+        if (!existing) return res.status(404).json({ ok: false, error: 'Picking no encontrado' });
+        if (String(existing.estado || existingData.estado || '').toUpperCase() === 'COMPLETADO') {
+          return res.status(200).json({ ok: true, id, alreadyFinished: true, data: existingData });
+        }
+        const finalLines = lines.map((line) => {
+          const contado = Number(line.contado || line.cantidad || 0);
+          return { ...line, contado: Math.min(line.cantidad, contado), estado: 'COMPLETADO' };
+        });
+        for (const line of finalLines) {
+          const found = await findArticuloForPicking(sql, line.sku, empresaId);
+          if (!found.length) return res.status(404).json({ ok: false, error: `SKU ${line.sku} no encontrado` });
+          const art = found[0];
+          const qty = Number(line.contado || line.cantidad || 0);
+          const updated = await finishArticuloPicking(sql, line.sku, empresaId, qty);
+          await sql`
+            INSERT INTO movimientos
+              (tipo, sku, articulo, cantidad, stock_anterior, stock_resultante,
+               usuario, observacion, proveedor, factura, area, empresa_id, fecha, hora)
+            VALUES (
+              'SALIDA', ${line.sku}, ${line.nombre || art.nombre || line.sku}, ${qty},
+              ${Number(art.stock || 0)}, ${updated[0] ? Number(updated[0].stock || 0) : Math.max(0, Number(art.stock || 0) - qty)},
+              ${usuario}, ${text(body.observacion, `Picking ${baseData.codigo || id}`)},
+              null, ${baseData.codigo || id}, 'PICKING', ${empresaId || art.empresa_id || null}, ${fecha}, ${hora}
+            )`;
+        }
+        const data = { ...baseData, id, lineas: finalLines, estado: 'COMPLETADO', fin_en: baseData.fin_en || new Date().toISOString(), reservado_en_nube: false };
+        await sql`UPDATE wms_operaciones SET estado='COMPLETADO', data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'cancel') {
+        if (!existing) return res.status(404).json({ ok: false, error: 'Picking no encontrado' });
+        if (existingData.reservado_en_nube) {
+          for (const line of lines) {
+            await updateArticuloReserva(sql, line.sku, empresaId, -Number(line.cantidad || 0));
+          }
+        }
+        const data = { ...baseData, id, estado: 'CANCELADO', cancelado_en: new Date().toISOString(), reservado_en_nube: false };
+        await sql`UPDATE wms_operaciones SET estado='CANCELADO', data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      return res.status(400).json({ ok: false, error: 'accion de picking no soportada' });
+    } catch (err) {
+      console.error('[picking via movimientos]', err.message);
       return res.status(500).json({ ok: false, error: err.message });
     }
   }

@@ -3946,6 +3946,21 @@ function _wmsPush(recurso, rows) {
   if (!rows.length) return;
   fetch(_wmsResourceUrl(recurso), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(rows.slice(0, 100)) }).catch(function(){});
 }
+function _sfPickingCloudAction(action, payload) {
+  var row = _wmsAttachEmpresa(Object.assign({}, payload || {}));
+  var url = _wmsResourceUrl('picking') + '&action=' + encodeURIComponent(action);
+  if (row.id) url += '&id=' + encodeURIComponent(row.id);
+  return fetch(url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(row)
+  }).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if (!r.ok || !j.ok) throw new Error(j.error || 'No fue posible sincronizar Picking');
+      return j;
+    });
+  });
+}
 function _wmsPull(recurso, saveFn, done) {
   if (window['_wmsFetching_' + recurso]) return;
   window['_wmsFetching_' + recurso] = true;
@@ -4159,12 +4174,24 @@ function _guardarPedidoPicking() {
 function iniciarPicking(i) {
   var pedidos = DB_picking_load();
   if (!pedidos[i]) return;
-  pedidos[i].estado    = 'EN_PROCESO';
-  pedidos[i].inicio_en = new Date().toISOString();
-  pedidos[i].operario  = SESSION.user && SESSION.user.nombre || 'Sistema';
-  DB_picking_save(pedidos);
-  auditLog('PICKING_INICIADO', pedidos[i].codigo, SESSION.user&&SESSION.user.nombre);
-  _ejecutarPicking(i);
+  var pedido = Object.assign({}, pedidos[i], {
+    estado: 'EN_PROCESO',
+    inicio_en: new Date().toISOString(),
+    operario: SESSION.user && SESSION.user.nombre || 'Sistema',
+    usuario: SESSION.user && SESSION.user.nombre || 'Sistema'
+  });
+  showToast('Reservando inventario para Picking...', 'blue');
+  _sfPickingCloudAction('start', pedido).then(function(res){
+    var actuales = DB_picking_load();
+    var idx = actuales.findIndex(function(p){ return p.id === pedido.id; });
+    if (idx < 0) idx = i;
+    actuales[idx] = Object.assign({}, actuales[idx] || pedido, res.data || pedido, { estado:'EN_PROCESO' });
+    DB_picking_save(actuales);
+    auditLog('PICKING_INICIADO', actuales[idx].codigo, SESSION.user&&SESSION.user.nombre);
+    _ejecutarPicking(idx);
+  }).catch(function(err){
+    showToast('No se pudo iniciar Picking: ' + err.message, 'red');
+  });
 }
 
 function _ejecutarPicking(idx) {
@@ -4217,6 +4244,7 @@ function _confirmarLineaPicking(pidx, lidx) {
   p.lineas[lidx].estado  = 'COMPLETADO';
   p.lineas[lidx].usuario = SESSION.user && SESSION.user.nombre || 'Sistema';
   DB_picking_save(pedidos);
+  _sfPickingCloudAction('line', Object.assign({}, p, { sku:p.lineas[lidx].sku, contado:p.lineas[lidx].contado, usuario:p.lineas[lidx].usuario })).catch(function(){});
   closeModal();
   _ejecutarPicking(pidx);
 }
@@ -4232,6 +4260,7 @@ function _parcialPicking(pidx, lidx) {
   p.lineas[lidx].contado = Math.min(cant, p.lineas[lidx].cantidad);
   p.lineas[lidx].estado  = p.lineas[lidx].contado >= p.lineas[lidx].cantidad ? 'COMPLETADO' : 'PARCIAL';
   DB_picking_save(pedidos);
+  _sfPickingCloudAction('line', Object.assign({}, p, { sku:p.lineas[lidx].sku, contado:p.lineas[lidx].contado, usuario:SESSION.user && SESSION.user.nombre || 'Sistema' })).catch(function(){});
   closeModal();
   _ejecutarPicking(pidx);
 }
@@ -4240,20 +4269,37 @@ function _finalizarPicking(idx) {
   var pedidos = DB_picking_load();
   var p = pedidos[idx];
   if (!p) return;
-  p.estado    = 'COMPLETADO';
-  p.fin_en    = new Date().toISOString();
-  DB_picking_save(pedidos);
-  auditLog('PICKING_COMPLETADO', p.codigo + ' | ' + p.lineas.length + ' lineas', SESSION.user&&SESSION.user.nombre);
-  _buildPickingUI(document.getElementById('pg-picking'));
-  showToast('✅ Picking ' + p.codigo + ' completado — listo para packing', 'green');
+  var next = Object.assign({}, p, { estado:'COMPLETADO', fin_en:new Date().toISOString(), usuario:SESSION.user && SESSION.user.nombre || 'Sistema' });
+  showToast('Finalizando Picking y descontando inventario...', 'blue');
+  _sfPickingCloudAction('finish', next).then(function(res){
+    var actuales = DB_picking_load();
+    var pos = actuales.findIndex(function(x){ return x.id === p.id; });
+    if (pos < 0) pos = idx;
+    actuales[pos] = Object.assign({}, actuales[pos] || next, res.data || next, { estado:'COMPLETADO' });
+    DB_picking_save(actuales);
+    auditLog('PICKING_COMPLETADO', p.codigo + ' | ' + p.lineas.length + ' lineas', SESSION.user&&SESSION.user.nombre);
+    _buildPickingUI(document.getElementById('pg-picking'));
+    showToast('✅ Picking ' + p.codigo + ' completado — listo para packing', 'green');
+  }).catch(function(err){
+    showToast('No se pudo finalizar Picking: ' + err.message, 'red');
+  });
 }
 
 function _cancelarPicking(i) {
   if (!confirm('Cancelar este pedido?')) return;
   var pedidos = DB_picking_load();
-  if (pedidos[i]) { pedidos[i].estado = 'CANCELADO'; DB_picking_save(pedidos); }
-  auditLog('PICKING_CANCELADO', pedidos[i]&&pedidos[i].codigo, SESSION.user&&SESSION.user.nombre);
-  _buildPickingUI(document.getElementById('pg-picking'));
+  if (!pedidos[i]) return;
+  var p = Object.assign({}, pedidos[i], { usuario:SESSION.user && SESSION.user.nombre || 'Sistema' });
+  _sfPickingCloudAction('cancel', p).then(function(res){
+    var actuales = DB_picking_load();
+    if (actuales[i]) actuales[i] = Object.assign({}, actuales[i], res.data || {}, { estado:'CANCELADO' });
+    DB_picking_save(actuales);
+    auditLog('PICKING_CANCELADO', actuales[i]&&actuales[i].codigo, SESSION.user&&SESSION.user.nombre);
+    _buildPickingUI(document.getElementById('pg-picking'));
+    showToast('Picking cancelado y reserva liberada', 'green');
+  }).catch(function(err){
+    showToast('No se pudo cancelar Picking: ' + err.message, 'red');
+  });
 }
 
 function _enviarAPacking(idx) {
