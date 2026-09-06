@@ -844,7 +844,7 @@ module.exports = async (req, res) => {
   }
 
   // ── GET ──────────────────────────────────────────────────────────────────
-  if (['pedidos','clientes','picking','packing','guias','despachos','remisiones','auditoria','seguridad'].includes(recurso)) {
+  if (['pedidos','clientes','picking','packing','guias','despachos','remisiones','auditoria','seguridad','integraciones'].includes(recurso)) {
     try {
       await ensureWmsOperaciones(sql);
       if (req.method === 'GET') {
