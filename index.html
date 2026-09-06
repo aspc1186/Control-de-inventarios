@@ -12535,12 +12535,32 @@ function cerrarInventario(i) {
   var inv  = cics[i];
   if (!inv) return;
   if (!confirm('¿Cerrar y aprobar el inventario '+inv.codigo+'?\n\nEsto desbloqueará la bodega.')) return;
+  var hasConteo = Array.isArray(inv.conteo) && inv.conteo.length > 0;
+  if (hasConteo) {
+    showToast('Cerrando inventario y aplicando conciliacion...', 'blue');
+    var eid = typeof _getEmpresaId === 'function' ? _getEmpresaId() : null;
+    var url = '/api/ciclicos?action=adjust' + (eid && eid !== '__SA__' ? '&empresa_id=' + encodeURIComponent(eid) : '');
+    fetch(url, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({}, inv, { usuario: SESSION.user&&SESSION.user.nombre || 'Sistema' }))})
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok || !j.ok) throw new Error(j.error || 'No se pudo cerrar el inventario'); return j; }); })
+      .then(function(res){
+        var actuales = loadCiclicos();
+        var idx = actuales.findIndex(function(c){ return c.id === inv.id; });
+        if (idx >= 0) actuales[idx] = Object.assign({}, actuales[idx], res.data || {}, { estado:'FINALIZADO' });
+        saveCiclicos(actuales);
+        _desbloquearBodega(inv.bodega);
+        auditLog('INVENTARIO_CICLICO', 'Cerrado con conciliacion: '+inv.codigo+' | ajustes: '+(res.adjusted||0), SESSION.user&&SESSION.user.nombre);
+        renders.ciclicos();
+        showToast('Inventario '+inv.codigo+' cerrado y conciliado. Ajustes: '+(res.adjusted||0), 'green');
+        if (typeof _syncItemsFromAPI === 'function') _syncItemsFromAPI(function(){});
+      })
+      .catch(function(err){ showToast('No se pudo cerrar inventario: ' + err.message, 'red'); });
+    return;
+  }
   inv.estado    = 'FINALIZADO';
   inv.cerrado_en= new Date().toISOString();
   cics[i] = inv;
   saveCiclicos(cics);
   fetch('/api/ciclicos', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(inv)}).catch(function(){});
-  // Unblock bodega
   _desbloquearBodega(inv.bodega);
   auditLog('INVENTARIO_CICLICO', 'Cerrado: '+inv.codigo+' | Bodega desbloqueada: '+(inv.bodega||'Todas'), SESSION.user&&SESSION.user.nombre);
   renders.ciclicos();
