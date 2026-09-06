@@ -3961,6 +3961,21 @@ function _sfPickingCloudAction(action, payload) {
     });
   });
 }
+function _sfPackingCloudAction(action, payload) {
+  var row = _wmsAttachEmpresa(Object.assign({}, payload || {}));
+  var url = _wmsResourceUrl('packing') + '&action=' + encodeURIComponent(action);
+  if (row.id) url += '&id=' + encodeURIComponent(row.id);
+  return fetch(url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(row)
+  }).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if (!r.ok || !j.ok) throw new Error(j.error || 'No fue posible sincronizar Packing');
+      return j;
+    });
+  });
+}
 function _wmsPull(recurso, saveFn, done) {
   if (window['_wmsFetching_' + recurso]) return;
   window['_wmsFetching_' + recurso] = true;
@@ -4539,14 +4554,25 @@ function _buildPackingCards(lista) {
 function iniciarPacking(i) {
   var packings = DB_packing_load();
   if (!packings[i]) return;
-  packings[i].estado    = 'EN_EMPAQUE';
-  packings[i].inicio_en = new Date().toISOString();
-  packings[i].operario  = SESSION.user && SESSION.user.nombre || 'Sistema';
-  packings[i].fotos     = packings[i].fotos || [];
-  DB_packing_save(packings);
-  auditLog('PACKING_INICIADO', packings[i].codigo, SESSION.user&&SESSION.user.nombre);
-  _registrarAuditoriaTecnica('INFO','Packing', null, 'Packing iniciado: '+packings[i].codigo, '');
-  _ejecutarPacking(i);
+  var next = Object.assign({}, packings[i], {
+    estado: 'EN_EMPAQUE',
+    inicio_en: new Date().toISOString(),
+    operario: SESSION.user && SESSION.user.nombre || 'Sistema',
+    usuario: SESSION.user && SESSION.user.nombre || 'Sistema',
+    fotos: packings[i].fotos || []
+  });
+  _sfPackingCloudAction('start', next).then(function(res){
+    var actuales = DB_packing_load();
+    var idx = actuales.findIndex(function(p){ return p.id === next.id; });
+    if (idx < 0) idx = i;
+    actuales[idx] = Object.assign({}, actuales[idx] || next, res.data || next, { estado:'EN_EMPAQUE' });
+    DB_packing_save(actuales);
+    auditLog('PACKING_INICIADO', actuales[idx].codigo, SESSION.user&&SESSION.user.nombre);
+    _registrarAuditoriaTecnica('INFO','Packing', null, 'Packing iniciado: '+actuales[idx].codigo, '');
+    _ejecutarPacking(idx);
+  }).catch(function(err){
+    showToast('No se pudo iniciar Packing: ' + err.message, 'red');
+  });
 }
 
 function _ejecutarPacking(idx) {
@@ -4687,6 +4713,7 @@ function _empacarLinea(pidx, lidx) {
   p.lineas[lidx].empacado = p.lineas[lidx].cantidad;
   p.lineas[lidx].estado   = 'EMPACADO';
   DB_packing_save(packings);
+  _sfPackingCloudAction('line', Object.assign({}, p, { sku:p.lineas[lidx].sku, empacado:p.lineas[lidx].empacado, usuario:SESSION.user && SESSION.user.nombre || 'Sistema' })).catch(function(){});
   closeModal();
   _ejecutarPacking(pidx);
 }
@@ -4702,6 +4729,7 @@ function _guardarPacking(idx) {
   p.alto         = (document.getElementById('pk-alto') ||{}).value || p.alto  || '';
   p.observaciones= (document.getElementById('pk-obs')  ||{}).value || p.observaciones || '';
   DB_packing_save(packings);
+  _sfPackingCloudAction('start', Object.assign({}, p, { usuario:SESSION.user && SESSION.user.nombre || 'Sistema' })).catch(function(){});
 }
 
 function _finalizarPacking(idx) {
@@ -4715,11 +4743,20 @@ function _finalizarPacking(idx) {
   }
   p.estado   = 'PACKING_COMPLETADO';
   p.fin_en   = new Date().toISOString();
-  DB_packing_save(packings);
-  auditLog('PACKING_COMPLETADO', p.codigo + ' | fotos:' + p.fotos.length + ' | ' + (p.cajas||'?') + ' cajas | ' + (p.peso||'sin peso') + 'kg', SESSION.user&&SESSION.user.nombre);
-  _registrarAuditoriaTecnica('INFO','Packing', null, 'Packing completado: '+p.codigo, 'Estado → PACKING_COMPLETADO');
-  _renderPackTabContent();
-  showToast('✅ Packing completado — '+p.codigo+' listo para despacho', 'green');
+  p.usuario  = SESSION.user && SESSION.user.nombre || 'Sistema';
+  _sfPackingCloudAction('finish', p).then(function(res){
+    var actuales = DB_packing_load();
+    var pos = actuales.findIndex(function(x){ return x.id === p.id; });
+    if (pos < 0) pos = idx;
+    actuales[pos] = Object.assign({}, actuales[pos] || p, res.data || p, { estado:'PACKING_COMPLETADO' });
+    DB_packing_save(actuales);
+    auditLog('PACKING_COMPLETADO', p.codigo + ' | fotos:' + p.fotos.length + ' | ' + (p.cajas||'?') + ' cajas | ' + (p.peso||'sin peso') + 'kg', SESSION.user&&SESSION.user.nombre);
+    _registrarAuditoriaTecnica('INFO','Packing', null, 'Packing completado: '+p.codigo, 'Estado → PACKING_COMPLETADO');
+    _renderPackTabContent();
+    showToast('✅ Packing completado — '+p.codigo+' listo para despacho', 'green');
+  }).catch(function(err){
+    showToast('No se pudo finalizar Packing: ' + err.message, 'red');
+  });
 }
 
 function _verDetallePacking(idx) {
@@ -17686,6 +17723,9 @@ function _guardarBorradorPacking(idx) {
   p.observaciones = (document.getElementById('pk-obs') || {value:''}).value;
   p.updated_at = new Date().toISOString();
   DB_packing_save(packings);
+  if (typeof _sfPackingCloudAction === 'function') {
+    _sfPackingCloudAction('start', Object.assign({}, p, { usuario:SESSION.user && SESSION.user.nombre || 'Sistema' })).catch(function(){});
+  }
   showToast('Borrador de packing guardado', 'green');
 }
 window._guardarBorradorPacking = _guardarBorradorPacking;

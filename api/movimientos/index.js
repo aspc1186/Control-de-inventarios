@@ -180,6 +180,24 @@ function normalizePickingLines(lines) {
   }).filter((line) => line.sku && line.cantidad > 0);
 }
 
+function normalizePackingLines(lines) {
+  if (!Array.isArray(lines)) return [];
+  return lines.map((line) => {
+    const sku = text(line.sku || line.codigo, '');
+    const cantidad = Number(line.cantidad || line.qty || 0);
+    const empacado = Number(line.empacado || 0);
+    return {
+      ...line,
+      sku: sku.toUpperCase(),
+      codigo: sku.toUpperCase(),
+      nombre: text(line.nombre || line.articulo, sku.toUpperCase()),
+      cantidad,
+      empacado: Math.max(0, Math.min(cantidad, empacado)),
+      estado: text(line.estado, empacado >= cantidad && cantidad > 0 ? 'EMPACADO' : 'PENDIENTE')
+    };
+  }).filter((line) => line.sku && line.cantidad > 0);
+}
+
 async function findArticuloForPicking(sql, sku, empresaId) {
   if (empresaId && empresaId !== '__SA__') {
     return sql`
@@ -646,6 +664,98 @@ module.exports = async (req, res) => {
       return res.status(400).json({ ok: false, error: 'accion de picking no soportada' });
     } catch (err) {
       console.error('[picking via movimientos]', err.message);
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  }
+
+  if (recurso === 'packing' && req.query.action) {
+    try {
+      await ensureWmsOperaciones(sql);
+      if (req.method !== 'POST' && req.method !== 'PUT') return res.status(405).json({ ok: false, error: 'Method not allowed' });
+
+      const action = String(req.query.action || '').toLowerCase();
+      const body = req.body || {};
+      const id = text(req.query.id || body.id);
+      const empresaId = text(req.query.empresa_id || body.empresa_id);
+      const usuario = text(body.usuario, 'Sistema');
+      if (!id) return res.status(400).json({ ok: false, error: 'id requerido' });
+
+      const existingRows = empresaId && empresaId !== '__SA__'
+        ? await sql`SELECT id, estado, empresa_id, data FROM wms_operaciones WHERE recurso='packing' AND id=${id} AND empresa_id=${empresaId} LIMIT 1`
+        : await sql`SELECT id, estado, empresa_id, data FROM wms_operaciones WHERE recurso='packing' AND id=${id} LIMIT 1`;
+      const existing = existingRows[0] || null;
+      const existingData = existing && existing.data && typeof existing.data === 'object' ? existing.data : {};
+      const baseData = { ...existingData, ...body, id };
+      const lineas = normalizePackingLines(body.lineas || existingData.lineas);
+      if (!lineas.length && ['start','line','finish'].includes(action)) {
+        return res.status(400).json({ ok: false, error: 'lineas requeridas' });
+      }
+
+      if (action === 'start') {
+        const data = {
+          ...baseData,
+          id,
+          empresa_id: empresaId || baseData.empresa_id || null,
+          estado: 'EN_EMPAQUE',
+          lineas,
+          operario: usuario,
+          inicio_en: baseData.inicio_en || new Date().toISOString()
+        };
+        if (existing) {
+          await sql`UPDATE wms_operaciones SET estado='EN_EMPAQUE', empresa_id=${data.empresa_id}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        } else {
+          await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${id}, 'packing', 'EN_EMPAQUE', ${data.empresa_id}, ${JSON.stringify(data)}::jsonb, NOW(), NOW())`;
+        }
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'line') {
+        const sku = text(body.sku || body.codigo, '').toUpperCase();
+        const updatedLines = lineas.map((line) => {
+          if (line.sku !== sku) return line;
+          const empacado = Math.max(0, Math.min(line.cantidad, Number(body.empacado || body.cantidad_empacada || line.cantidad)));
+          return { ...line, empacado, estado: empacado >= line.cantidad ? 'EMPACADO' : 'PARCIAL', usuario };
+        });
+        const data = { ...baseData, lineas: updatedLines, estado: text(baseData.estado, 'EN_EMPAQUE') };
+        await sql`UPDATE wms_operaciones SET estado=${data.estado}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'finish') {
+        const finalLines = lineas.map((line) => {
+          const empacado = Number(line.empacado || line.cantidad || 0);
+          return { ...line, empacado: Math.min(line.cantidad, empacado), estado: empacado >= line.cantidad ? 'EMPACADO' : 'PARCIAL' };
+        });
+        const data = {
+          ...baseData,
+          id,
+          empresa_id: empresaId || baseData.empresa_id || null,
+          estado: 'PACKING_COMPLETADO',
+          lineas: finalLines,
+          finalizado_por: usuario,
+          fin_en: baseData.fin_en || new Date().toISOString()
+        };
+        if (existing) {
+          await sql`UPDATE wms_operaciones SET estado='PACKING_COMPLETADO', empresa_id=${data.empresa_id}, data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        } else {
+          await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${id}, 'packing', 'PACKING_COMPLETADO', ${data.empresa_id}, ${JSON.stringify(data)}::jsonb, NOW(), NOW())`;
+        }
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      if (action === 'cancel') {
+        const data = { ...baseData, id, estado: 'CANCELADO', cancelado_por: usuario, cancelado_en: new Date().toISOString() };
+        if (existing) {
+          await sql`UPDATE wms_operaciones SET estado='CANCELADO', data=${JSON.stringify(data)}::jsonb, updated_at=NOW() WHERE id=${id}`;
+        } else {
+          await sql`INSERT INTO wms_operaciones (id, recurso, estado, empresa_id, data, created_at, updated_at) VALUES (${id}, 'packing', 'CANCELADO', ${empresaId || baseData.empresa_id || null}, ${JSON.stringify(data)}::jsonb, NOW(), NOW())`;
+        }
+        return res.status(200).json({ ok: true, id, data });
+      }
+
+      return res.status(400).json({ ok: false, error: 'accion de packing no soportada' });
+    } catch (err) {
+      console.error('[packing via movimientos]', err.message);
       return res.status(500).json({ ok: false, error: err.message });
     }
   }
