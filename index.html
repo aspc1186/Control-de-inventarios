@@ -323,6 +323,8 @@ body.app-mode #app-view{display:grid !important}
   font-size:18px;flex-shrink:0;
   box-shadow:0 0 16px rgba(0,168,255,.4);
 }
+.brand-icon img{visibility:hidden}
+.brand-icon[data-sf-video-logo="1"] img{display:none}
 .brand-name{color:var(--white);font-weight:800;font-size:13px;line-height:1.2}
 .brand-sub{color:var(--muted);font-size:9.5px}
 nav{flex:1;padding:8px;overflow-y:auto;overflow-x:hidden}
@@ -20493,6 +20495,32 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
     try { users = DB.get('usuarios') || []; } catch(e) {}
     return users.filter(function(u){ return u && u.empresa_id === id; });
   }
+  function kpiIcon(label, fallback){
+    var map = {
+      'Total empresas':'🏢',
+      'Activas':'✅',
+      'Usuarios':'👥',
+      'Todos los planes':'📊',
+      'FREE':'🟢',
+      'PRO':'⭐',
+      'Enterprise / WMS':'🏭',
+      'Referencias cliente':'📦',
+      'Agotados':'🚫',
+      'Criticos':'⚠️',
+      'Valor inventario':'💰',
+      'OC abiertas':'📋',
+      'Proveedores cliente':'🏭',
+      'Plan':'📄',
+      'Referencias':'📦',
+      'Movimientos':'↕️'
+    };
+    return map[label] || fallback || '•';
+  }
+  function iconBox(label, fallback, extraStyle){
+    return '<div class="sf-sa-icon sf-sa-icon-polished"'+(extraStyle ? ' style="'+extraStyle+'"' : '')+'>'+kpiIcon(label, fallback)+'</div>';
+  }
+  window._sfKpiIcon = kpiIcon;
+  window._sfKpiIconBox = iconBox;
   function withUsers(rows){
     return (rows || []).map(function(e){
       e.plan = normalizePlan(e.plan);
@@ -20504,19 +20532,19 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
     var map = {FREE:0, PRO:0, WMS:0};
     (rows || []).forEach(function(e){ map[normalizePlan(e.plan)] = (map[normalizePlan(e.plan)] || 0) + 1; });
     return '<div class="sf-sa-kpis" style="margin-top:-8px">' +
-      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;&quot;)"><div class="sf-sa-icon">T</div><div><div class="sf-sa-value">'+rows.length+'</div><div class="sf-sa-label">Todos los planes</div></div></button>' +
-      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;FREE&quot;)"><div class="sf-sa-icon">F</div><div><div class="sf-sa-value">'+(map.FREE||0)+'</div><div class="sf-sa-label">FREE</div></div></button>' +
-      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;PRO&quot;)"><div class="sf-sa-icon">P</div><div><div class="sf-sa-value">'+(map.PRO||0)+'</div><div class="sf-sa-label">PRO</div></div></button>' +
-      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;WMS&quot;)"><div class="sf-sa-icon">W</div><div><div class="sf-sa-value">'+(map.WMS||0)+'</div><div class="sf-sa-label">Enterprise / WMS</div></div></button>' +
+      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;&quot;)">'+iconBox('Todos los planes')+'<div><div class="sf-sa-value">'+rows.length+'</div><div class="sf-sa-label">Todos los planes</div></div></button>' +
+      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;FREE&quot;)">'+iconBox('FREE')+'<div><div class="sf-sa-value">'+(map.FREE||0)+'</div><div class="sf-sa-label">FREE</div></div></button>' +
+      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;PRO&quot;)">'+iconBox('PRO')+'<div><div class="sf-sa-value">'+(map.PRO||0)+'</div><div class="sf-sa-label">PRO</div></div></button>' +
+      '<button class="sf-sa-kpi sf-plan-filter" onclick="_sfSASetPlanFilter(&quot;WMS&quot;)">'+iconBox('Enterprise / WMS')+'<div><div class="sf-sa-value">'+(map.WMS||0)+'</div><div class="sf-sa-label">Enterprise / WMS</div></div></button>' +
     '</div>';
   }
   function kpis(rows){
     var active = rows.filter(isActiveEmpresa).length;
     var users = rows.reduce(function(n,e){ return n + (e._users || []).length; }, 0);
     return '<div class="sf-sa-kpis">' +
-      '<div class="sf-sa-kpi"><div class="sf-sa-icon">E</div><div><div class="sf-sa-value">'+rows.length+'</div><div class="sf-sa-label">Total empresas</div></div></div>' +
-      '<div class="sf-sa-kpi"><div class="sf-sa-icon" style="background:#064e3b;color:#34d399">✓</div><div><div class="sf-sa-value">'+active+'</div><div class="sf-sa-label">Activas</div></div></div>' +
-      '<div class="sf-sa-kpi"><div class="sf-sa-icon" style="background:#075985;color:#7dd3fc">U</div><div><div class="sf-sa-value">'+users+'</div><div class="sf-sa-label">Usuarios</div></div></div>' +
+      '<div class="sf-sa-kpi">'+iconBox('Total empresas')+'<div><div class="sf-sa-value">'+rows.length+'</div><div class="sf-sa-label">Total empresas</div></div></div>' +
+      '<div class="sf-sa-kpi">'+iconBox('Activas')+'<div><div class="sf-sa-value">'+active+'</div><div class="sf-sa-label">Activas</div></div></div>' +
+      '<div class="sf-sa-kpi">'+iconBox('Usuarios')+'<div><div class="sf-sa-value">'+users+'</div><div class="sf-sa-label">Usuarios</div></div></div>' +
     '</div>';
   }
   function rowsHtml(rows){
@@ -20529,7 +20557,11 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
         '<td>'+esc(planLabel(e.plan))+'<div style="color:var(--muted);font-size:11px">'+esc(e.plan_vence || e.licencia_fin || 'Sin limite')+'</div></td>' +
         '<td>'+(e._users || []).length+'</td><td>'+sedes+'</td><td>$ 0</td>' +
         '<td><span class="sf-sa-pill '+(isActiveEmpresa(e)?'sf-sa-ok':'sf-sa-bad')+'">'+(isActiveEmpresa(e)?'Activa':'Inactiva')+'</span></td>' +
-        '<td><div class="sf-sa-actions"><button class="sf-sa-ico" title="Ver empresa" onclick="_verEmpresaSuperAdmin&&_verEmpresaSuperAdmin(&quot;'+esc(e.id)+'&quot;)">◉</button><button class="sf-sa-ico" title="Editar empresa" onclick="_editarEmpresa&&_editarEmpresa(&quot;'+esc(e.id)+'&quot;)">✎</button></div></td></tr>';
+        '<td><div class="sf-sa-actions">' +
+          '<button type="button" class="sf-sa-action-btn sf-sa-action-admin" data-sf-admin-client="1" title="Administrar cliente" onclick="_administrarEmpresaCliente&&_administrarEmpresaCliente(&quot;'+esc(e.id)+'&quot;)">Administrar</button>' +
+          '<button type="button" class="sf-sa-action-btn sf-sa-action-eye" title="Visualizar panel cliente" aria-label="Visualizar panel cliente" onclick="_verEmpresaSuperAdmin&&_verEmpresaSuperAdmin(&quot;'+esc(e.id)+'&quot;)">👁️</button>' +
+          '<button type="button" class="sf-sa-action-btn sf-sa-action-eye" title="Editar empresa" aria-label="Editar empresa" onclick="_editarEmpresa&&_editarEmpresa(&quot;'+esc(e.id)+'&quot;)">✏️</button>' +
+        '</div></td></tr>';
     }).join('');
   }
   function table(rows){
@@ -20820,6 +20852,10 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
   function money(v){
     return '$' + Number(v || 0).toLocaleString('es-CO', { maximumFractionDigits:0 });
   }
+  function iconBox(label, fallback, extraStyle){
+    if (typeof window._sfKpiIconBox === 'function') return window._sfKpiIconBox(label, fallback, extraStyle);
+    return '<div class="sf-sa-icon sf-sa-icon-polished"'+(extraStyle ? ' style="'+extraStyle+'"' : '')+'>'+(fallback || '•')+'</div>';
+  }
   function renderSupportDashboard(){
     var pg = document.getElementById('pg-dashboard');
     if (!pg || !inSupport()) return false;
@@ -20841,12 +20877,12 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
       '<div class="sf-sa-wrap">' +
         '<div class="sf-sa-head"><div><h1 class="sf-sa-title">Dashboard cliente</h1><div class="sf-sa-sub">'+esc(emp && emp.nombre || 'Empresa cliente')+' · Modo soporte de superadministrador</div></div><button class="btn btn-ghost" onclick="_volverSuperadmin&&_volverSuperadmin()">Volver a superadmin</button></div>' +
         '<div class="sf-sa-kpis">' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon">I</div><div><div class="sf-sa-value">'+items.length+'</div><div class="sf-sa-label">Referencias cliente</div></div></div>' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon" style="background:#7f1d1d;color:#fecaca">!</div><div><div class="sf-sa-value">'+agotados+'</div><div class="sf-sa-label">Agotados</div></div></div>' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon" style="background:#78350f;color:#fde68a">C</div><div><div class="sf-sa-value">'+criticos+'</div><div class="sf-sa-label">Criticos</div></div></div>' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon" style="background:#064e3b;color:#86efac">$</div><div><div class="sf-sa-value" style="font-size:18px">'+money(valor)+'</div><div class="sf-sa-label">Valor inventario</div></div></div>' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon">OC</div><div><div class="sf-sa-value">'+abiertas+'</div><div class="sf-sa-label">OC abiertas</div></div></div>' +
-          '<div class="sf-sa-kpi"><div class="sf-sa-icon">P</div><div><div class="sf-sa-value">'+proveedores.length+'</div><div class="sf-sa-label">Proveedores cliente</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('Referencias cliente')+'<div><div class="sf-sa-value">'+items.length+'</div><div class="sf-sa-label">Referencias cliente</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('Agotados')+'<div><div class="sf-sa-value">'+agotados+'</div><div class="sf-sa-label">Agotados</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('Criticos')+'<div><div class="sf-sa-value">'+criticos+'</div><div class="sf-sa-label">Criticos</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('Valor inventario')+'<div><div class="sf-sa-value" style="font-size:18px">'+money(valor)+'</div><div class="sf-sa-label">Valor inventario</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('OC abiertas')+'<div><div class="sf-sa-value">'+abiertas+'</div><div class="sf-sa-label">OC abiertas</div></div></div>' +
+          '<div class="sf-sa-kpi">'+iconBox('Proveedores cliente')+'<div><div class="sf-sa-value">'+proveedores.length+'</div><div class="sf-sa-label">Proveedores cliente</div></div></div>' +
         '</div>' +
         '<div class="sf-sa-panel"><div class="sf-sa-panel-title">Movimientos recientes del cliente</div><div style="overflow:auto"><table class="sf-sa-table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Codigo</th><th>Producto</th><th>Cantidad</th></tr></thead><tbody>' +
           (recientes.length ? recientes.map(function(m){ return '<tr><td>'+esc(m.fecha || m.created_at || '')+'</td><td>'+esc(m.tipo || '')+'</td><td>'+esc(m.sku || m.codigo || '')+'</td><td>'+esc(m.articulo || m.producto || m.nombre || '')+'</td><td>'+esc(m.cantidad || '')+'</td></tr>'; }).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:22px">Sin movimientos registrados para esta empresa.</td></tr>') +
@@ -21060,6 +21096,10 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
       rowsTable('Historial de respaldos', ['Fecha','Tipo','Estado','Tamano'], rows, 'Aun no hay respaldos visibles para esta empresa.'));
     return true;
   }
+  function iconBox(label, fallback, extraStyle){
+    if (typeof window._sfKpiIconBox === 'function') return window._sfKpiIconBox(label, fallback, extraStyle);
+    return '<div class="sf-sa-icon sf-sa-icon-polished"'+(extraStyle ? ' style="'+extraStyle+'"' : '')+'>'+(fallback || '•')+'</div>';
+  }
   function renderSystem(page){
     var pg = document.getElementById('pg-' + page);
     if (!pg || !inSupport()) return false;
@@ -21067,10 +21107,10 @@ setTimeout(function(){ try { if (SESSION && SESSION.user) applyPlanUI(); } catch
     var title = page === 'centro-pruebas' ? 'Centro de pruebas cliente' : 'Salud del sistema cliente';
     var cards =
       '<div class="sf-sa-kpis">' +
-        '<div class="sf-sa-kpi"><div class="sf-sa-icon">P</div><div><div class="sf-sa-value">'+esc((emp && emp.plan) || 'FREE')+'</div><div class="sf-sa-label">Plan</div></div></div>' +
-        '<div class="sf-sa-kpi"><div class="sf-sa-icon">U</div><div><div class="sf-sa-value">'+scopedRows('usuarios').length+'</div><div class="sf-sa-label">Usuarios</div></div></div>' +
-        '<div class="sf-sa-kpi"><div class="sf-sa-icon">I</div><div><div class="sf-sa-value">'+scopedRows('articulos').length+'</div><div class="sf-sa-label">Referencias</div></div></div>' +
-        '<div class="sf-sa-kpi"><div class="sf-sa-icon">M</div><div><div class="sf-sa-value">'+scopedRows('movimientos').length+'</div><div class="sf-sa-label">Movimientos</div></div></div>' +
+        '<div class="sf-sa-kpi">'+iconBox('Plan')+'<div><div class="sf-sa-value">'+esc((emp && emp.plan) || 'FREE')+'</div><div class="sf-sa-label">Plan</div></div></div>' +
+        '<div class="sf-sa-kpi">'+iconBox('Usuarios')+'<div><div class="sf-sa-value">'+scopedRows('usuarios').length+'</div><div class="sf-sa-label">Usuarios</div></div></div>' +
+        '<div class="sf-sa-kpi">'+iconBox('Referencias')+'<div><div class="sf-sa-value">'+scopedRows('articulos').length+'</div><div class="sf-sa-label">Referencias</div></div></div>' +
+        '<div class="sf-sa-kpi">'+iconBox('Movimientos')+'<div><div class="sf-sa-value">'+scopedRows('movimientos').length+'</div><div class="sf-sa-label">Movimientos</div></div></div>' +
       '</div>' +
       rowsTable('Validaciones', ['Control','Estado','Detalle'], [
         '<tr><td>Separacion de datos</td><td><span class="sf-sa-pill sf-sa-ok">Activo</span></td><td>Vista filtrada por empresa_id.</td></tr>',
@@ -22373,11 +22413,8 @@ body:not(.app-mode) #login-view .login-right .card {
     });
   }
   function polishKpiIcons(){
-    var map = {'Total empresas':'🏢','Activas':'✅','Usuarios':'👥','Todos los planes':'📊','FREE':'🟢','PRO':'⭐','Enterprise / WMS':'🏭'};
-    Array.prototype.forEach.call(document.querySelectorAll('.sf-sa-kpi'), function(kpi){
-      var label = kpi.querySelector('.sf-sa-label'), icon = kpi.querySelector('.sf-sa-icon');
-      var key = label ? String(label.textContent || '').trim() : '';
-      if (icon && map[key]) { icon.textContent = map[key]; icon.removeAttribute('style'); icon.classList.add('sf-sa-icon-polished'); }
+    Array.prototype.forEach.call(document.querySelectorAll('.sf-sa-kpi .sf-sa-icon'), function(icon){
+      icon.classList.add('sf-sa-icon-polished');
     });
   }
   window._buildTemaSelector = function(){
@@ -22401,7 +22438,6 @@ body:not(.app-mode) #login-view .login-right .card {
   var baseRenderDashboardSA = window.renderDashboardSA || (typeof renderDashboardSA === 'function' ? renderDashboardSA : null);
   if (baseRenderDashboardSA) { window.renderDashboardSA = function(){ var out = baseRenderDashboardSA.apply(this, arguments); setTimeout(applyFinalPolish, 0); return out; }; try { renderDashboardSA = window.renderDashboardSA; } catch(e) {} }
   document.addEventListener('DOMContentLoaded', applyFinalPolish);
-  setInterval(applyFinalPolish, 1200);
 })();
 </script>
 <style>
