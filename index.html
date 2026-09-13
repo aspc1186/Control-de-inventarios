@@ -6914,35 +6914,36 @@ function abrirConfigEmpresa() {
 
   // Plan selector
   h.push('<div class="form-row" style="margin-top:8px"><label>Plan contratado</label>');
+  var cfgPlan = (cfg.plan === 'LITE' || cfg.plan === 'STARTER') ? 'FREE' : (cfg.plan || 'WMS');
   h.push('<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px">');
   var plans = [
-    {id:'LITE', icon:'📦', color:'var(--muted)',   bg:'rgba(100,116,139,.1)',
-     desc:'Inventario básico, movimientos y kardex',
-     modulos:['Inventario','Movimientos','Importar','Historial']},
+    {id:'FREE', icon:'🆓', color:'var(--muted)',   bg:'rgba(100,116,139,.1)',
+     desc:'Acceso inicial con módulos básicos',
+     modulos:['Dashboard','Inventario','Clientes']},
     {id:'PRO',  icon:'🚀', color:'var(--purple)',  bg:'rgba(139,92,246,.1)',
-     desc:'Todo Lite + Reportes gerenciales, Proveedores y más',
-     modulos:['Todo Lite','Proveedores','Reportes','Gerencial','Usuarios']},
+     desc:'Operación completa para empresa cliente',
+     modulos:['Inventario','Compras','Pedidos','Proveedores','Usuarios']},
     {id:'WMS',  icon:'🏭', color:'var(--electric)',bg:'rgba(59,130,246,.1)',
      desc:'Suite completa WMS — Cíclicos, Traslados, Integraciones ERP',
      modulos:['Todo Pro','Cíclicos','Traslados','Integraciones','Conciliación']},
   ];
   plans.forEach(function(p) {
-    var selected = (cfg.plan||'WMS') === p.id;
-    h.push('<div id="plan-card-'+p.id+'" style="padding:14px;border:2px solid '+(selected?p.color:'var(--border2)')+';border-radius:12px;cursor:pointer;background:'+(selected?p.bg:'rgba(255,255,255,.02)')+';transition:all .2s">');
+    var selected = cfgPlan === p.id;
+    h.push('<button type="button" id="plan-card-'+p.id+'" aria-pressed="'+(selected?'true':'false')+'" onclick="_selectPlan(&quot;'+p.id+'&quot;)" style="padding:14px;border:2px solid '+(selected?p.color:'var(--border2)')+';border-radius:12px;cursor:pointer;background:'+(selected?p.bg:'rgba(255,255,255,.02)')+';transition:all .2s;color:inherit;font:inherit;text-align:left;appearance:none">');
     h.push('<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px"><span style="font-size:20px">'+p.icon+'</span>');
     h.push('<strong style="font-size:14px;color:'+(selected?p.color:'var(--text2)')+'">'+p.id+'</strong></div>');
     h.push('<p style="font-size:10px;color:var(--muted);margin-bottom:8px">'+p.desc+'</p>');
     h.push('<div style="display:flex;flex-direction:column;gap:2px">');
     p.modulos.forEach(function(m){ h.push('<span style="font-size:9px;color:var(--muted)">✓ '+m+'</span>'); });
-    h.push('</div></div>');
+    h.push('</div></button>');
   });
   h.push('</div></div>');
-  h.push('<input type="hidden" id="emp-plan" value="'+(cfg.plan||'WMS')+'">');
+  h.push('<input type="hidden" id="emp-plan" value="'+cfgPlan+'">');
 
   // Active modules preview
   h.push('<div id="emp-modulos-preview" style="margin-top:10px;background:rgba(255,255,255,.03);border-radius:10px;padding:10px">');
   h.push('<p style="font-size:10px;color:var(--muted);margin-bottom:6px">Módulos incluidos en el plan seleccionado:</p>');
-  var planModulos = PLANES[(cfg.plan||'WMS')].modulos;
+  var planModulos = (PLANES[cfgPlan] || PLANES.WMS).modulos;
   h.push('<div style="display:flex;flex-wrap:wrap;gap:4px">');
   planModulos.forEach(function(m){ h.push('<span style="font-size:10px;background:rgba(59,130,246,.1);color:var(--electric);padding:2px 7px;border-radius:5px">'+m+'</span>'); });
   h.push('</div></div>');
@@ -6957,7 +6958,7 @@ function abrirConfigEmpresa() {
 
 function _selectPlan(planId) {
   document.getElementById('emp-plan').value = planId;
-  ['LITE','PRO','WMS'].forEach(function(p) {
+  ['FREE','PRO','WMS'].forEach(function(p) {
     var card = document.getElementById('plan-card-'+p);
     if (!card) return;
     var planDef = PLANES[p];
@@ -6966,6 +6967,7 @@ function _selectPlan(planId) {
     var bg  = p==='WMS'?'rgba(59,130,246,.1)':p==='PRO'?'rgba(139,92,246,.1)':'rgba(100,116,139,.1)';
     card.style.borderColor  = sel ? clr : 'var(--border2)';
     card.style.background   = sel ? bg  : 'rgba(255,255,255,.02)';
+    card.setAttribute('aria-pressed', sel ? 'true' : 'false');
     card.querySelector('strong').style.color = sel ? clr : 'var(--text2)';
   });
   // Update modules preview
@@ -8610,7 +8612,7 @@ function _genAdminEmpresa(nombreEmpresa) {
     .toLowerCase()
     .replace(/[áàä]/g,'a').replace(/[éèë]/g,'e').replace(/[íìï]/g,'i')
     .replace(/[óòö]/g,'o').replace(/[úùü]/g,'u').replace(/ñ/g,'n')
-    .replace(/[a-z0-9]/g,'').slice(0,14);
+    .replace(/[^a-z0-9]/g,'').slice(0,14) || 'empresa';
   var username = 'admin_' + slug;
   // Contraseña segura: Mayus + minús + número + especial, 12+ chars
   var special = ['!','@','#','$','*'];
@@ -8638,23 +8640,22 @@ function abrirNuevaEmpresa() {
 
   // Plan selector
   h.push('<div class="form-row" style="margin-top:4px"><label>Plan contratado *</label>');
-  h.push('<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px">');
+  h.push('<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px">');
   var plans = [
     {id:'FREE',  icon:'🆓', color:'var(--muted)',    bg:'rgba(100,116,139,.12)'},
-    {id:'LITE',  icon:'📦', color:'#94a3b8',         bg:'rgba(100,116,139,.1)'},
     {id:'PRO',   icon:'🚀', color:'var(--purple)',   bg:'rgba(139,92,246,.1)'},
     {id:'WMS',   icon:'🏭', color:'var(--electric)', bg:'rgba(59,130,246,.1)'},
   ];
   plans.forEach(function(p){
     var sel = p.id === 'FREE';
-    h.push('<div id="ne-plan-'+p.id+'" style="padding:10px 6px;border:2px solid '+(sel?p.color:'var(--border2)')+';border-radius:10px;cursor:pointer;background:'+(sel?p.bg:'rgba(255,255,255,.02)')+';text-align:center;transition:all .2s">');
+    h.push('<button type="button" id="ne-plan-'+p.id+'" aria-pressed="'+(sel?'true':'false')+'" onclick="_selPlanNuevaEmpresa(&quot;'+p.id+'&quot;)" style="padding:10px 6px;border:2px solid '+(sel?p.color:'var(--border2)')+';border-radius:10px;cursor:pointer;background:'+(sel?p.bg:'rgba(255,255,255,.02)')+';text-align:center;transition:all .2s;color:inherit;font:inherit;appearance:none">');
     h.push('<div style="font-size:18px">'+p.icon+'</div>');
     h.push('<div style="font-size:11px;font-weight:700;color:'+(sel?p.color:'var(--text2)')+'">'+p.id+'</div>');
-    h.push('</div>');
+    h.push('</button>');
   });
   h.push('</div><input type="hidden" id="ne-plan" value="FREE"></div>');
   h.push('<div class="form-grid">');
-  h.push('<div class="form-row"><label>Tipo de empresa *</label><select id="ne-industry"><option value="GENERIC">Generica</option><option value="HARDWARE_STORE">Ferreteria</option><option value="METALWORKING">Metalmecanica</option><option value="CHEMICAL">Quimica</option><option value="IMPORTS">Importacion</option><option value="AUTO_PARTS">Repuestos</option><option value="TRANSPORT">Transporte</option><option value="FOOD">Alimentos</option></select></div>');
+  h.push('<div class="form-row"><label>Tipo de empresa *</label><select id="ne-industry"><option value="GENERIC">Generica</option><option value="MOTOPARTS">MotoParts / Repuestos moto</option><option value="HARDWARE_STORE">Ferreteria</option><option value="METALWORKING">Metalmecanica</option><option value="CHEMICAL">Quimica</option><option value="IMPORTS">Importacion</option><option value="AUTO_PARTS">Repuestos</option><option value="TRANSPORT">Transporte</option><option value="FOOD">Alimentos</option></select></div>');
   h.push('<div class="form-row"><label>Sector</label><input id="ne-sector" placeholder="Ej: Industrial, comercio, servicios"></div>');
   h.push('</div>');
   h.push('<div class="form-grid">');
@@ -8679,14 +8680,15 @@ function abrirNuevaEmpresa() {
 
 function _selPlanNuevaEmpresa(planId) {
   document.getElementById('ne-plan').value = planId;
-  var colors = {FREE:'var(--muted)', LITE:'#94a3b8', PRO:'var(--purple)', WMS:'var(--electric)'};
-  var bgs    = {FREE:'rgba(100,116,139,.12)', LITE:'rgba(100,116,139,.1)', PRO:'rgba(139,92,246,.1)', WMS:'rgba(59,130,246,.1)'};
-  ['FREE','LITE','PRO','WMS'].forEach(function(p){
+  var colors = {FREE:'var(--muted)', PRO:'var(--purple)', WMS:'var(--electric)'};
+  var bgs    = {FREE:'rgba(100,116,139,.12)', PRO:'rgba(139,92,246,.1)', WMS:'rgba(59,130,246,.1)'};
+  ['FREE','PRO','WMS'].forEach(function(p){
     var el = document.getElementById('ne-plan-'+p);
     if (!el) return;
     var sel = p === planId;
     el.style.borderColor = sel ? colors[p] : 'var(--border2)';
     el.style.background  = sel ? bgs[p]    : 'rgba(255,255,255,.02)';
+    el.setAttribute('aria-pressed', sel ? 'true' : 'false');
     el.querySelector('div:last-child').style.color = sel ? colors[p] : 'var(--text2)';
   });
 }
@@ -9008,7 +9010,7 @@ function _editarEmpresa(empId) {
   h.push('</div>');
   h.push('<div class="form-grid">');
   h.push('<div class="form-row"><label>Tipo de empresa</label><select id="ee-industry">');
-  [['GENERIC','Generica'],['HARDWARE_STORE','Ferreteria'],['METALWORKING','Metalmecanica'],['CHEMICAL','Quimica'],['IMPORTS','Importacion'],['AUTO_PARTS','Repuestos'],['TRANSPORT','Transporte'],['FOOD','Alimentos']].forEach(function(opt){ h.push('<option value="'+opt[0]+'"'+((emp.industry_type||'GENERIC')===opt[0]?' selected':'')+'>'+opt[1]+'</option>'); });
+  [['GENERIC','Generica'],['MOTOPARTS','MotoParts / Repuestos moto'],['HARDWARE_STORE','Ferreteria'],['METALWORKING','Metalmecanica'],['CHEMICAL','Quimica'],['IMPORTS','Importacion'],['AUTO_PARTS','Repuestos'],['TRANSPORT','Transporte'],['FOOD','Alimentos']].forEach(function(opt){ h.push('<option value="'+opt[0]+'"'+((emp.industry_type||'GENERIC')===opt[0]?' selected':'')+'>'+opt[1]+'</option>'); });
   h.push('</select></div>');
   h.push('<div class="form-row"><label>Sector</label><input id="ee-sector" value="'+(emp.sector||'')+'"></div>');
   h.push('</div>');
@@ -9017,8 +9019,8 @@ function _editarEmpresa(empId) {
   h.push('<div class="form-row"><label>Moneda</label><input id="ee-moneda" value="'+(emp.moneda||'COP')+'"></div>');
   h.push('</div>');
   h.push('<div class="form-row"><label>Plan</label><select id="ee-plan" style="background:var(--card2);border:1px solid var(--border2);color:var(--text2);padding:8px;border-radius:8px;width:100%">');
-  ['FREE','LITE','PRO','WMS'].forEach(function(p){
-    h.push('<option value="'+p+'"'+(emp.plan===p?' selected':'')+'>'+p+'</option>');
+  ['FREE','PRO','WMS'].forEach(function(p){
+    h.push('<option value="'+p+'"'+((emp.plan===p || (emp.plan==='LITE' && p==='FREE'))?' selected':'')+'>'+p+'</option>');
   });
   h.push('</select></div>');
   h.push('<div class="modal-actions">');
@@ -9226,7 +9228,8 @@ function _gestionarPlan(empId) {
   var activo   = _empPlanActivo(emp);
   var dias     = _empDiasRestantes(emp);
   var estado   = emp.plan_estado || 'ACTIVO';
-  var planClr  = {FREE:'var(--muted)',LITE:'#94a3b8',PRO:'var(--purple)',WMS:'var(--electric)'}[emp.plan]||'var(--muted)';
+  var planActual = (emp.plan === 'LITE' || emp.plan === 'STARTER') ? 'FREE' : (emp.plan || 'FREE');
+  var planClr  = {FREE:'var(--muted)',PRO:'var(--purple)',WMS:'var(--electric)'}[planActual]||'var(--muted)';
 
   var h = [];
   h.push('<h3 style="margin-bottom:4px">📋 Gestión de Plan</h3>');
@@ -9235,7 +9238,7 @@ function _gestionarPlan(empId) {
   // Estado actual
   h.push('<div style="background:rgba(255,255,255,.04);border-radius:12px;padding:14px;margin-bottom:16px">');
   h.push('<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;text-align:center">');
-  h.push('<div><p style="font-size:10px;color:var(--muted)">Plan actual</p><p style="font-size:16px;font-weight:800;color:'+planClr+'">'+emp.plan+'</p></div>');
+  h.push('<div><p style="font-size:10px;color:var(--muted)">Plan actual</p><p style="font-size:16px;font-weight:800;color:'+planClr+'">'+planActual+'</p></div>');
   h.push('<div><p style="font-size:10px;color:var(--muted)">Estado</p><p style="font-size:14px;font-weight:700;color:'+(activo?'var(--neon)':'var(--red)')+'">'+((activo?'✅ ACTIVO':'🔒 SUSPENDIDO'))+'</p></div>');
   h.push('<div><p style="font-size:10px;color:var(--muted)">Vence</p><p style="font-size:13px;font-weight:700;color:'+(dias!==null&&dias<=7?'var(--amber)':'var(--text2)')+'">');
   h.push(emp.plan_vence ? emp.plan_vence+(dias!==null?' ('+dias+'d)':'') : 'Sin límite');
@@ -9245,8 +9248,8 @@ function _gestionarPlan(empId) {
   // Cambiar plan
   h.push('<div class="form-row"><label>Plan</label>');
   h.push('<select id="gp-plan" style="background:var(--card2);border:1px solid var(--border2);color:var(--white);padding:8px;border-radius:8px;width:100%">');
-  ['FREE','LITE','PRO','WMS'].forEach(function(p){
-    h.push('<option value="'+p+'"'+(emp.plan===p?' selected':'')+'>'+p+'</option>');
+  ['FREE','PRO','WMS'].forEach(function(p){
+    h.push('<option value="'+p+'"'+((planActual===p)?' selected':'')+'>'+p+'</option>');
   });
   h.push('</select></div>');
 
