@@ -191,10 +191,43 @@ module.exports = async (req, res) => {
     }
 
     if (req.method === 'DELETE') {
-      const { id } = req.query;
+      const { id, confirm } = req.query;
       if (!isUuid(id)) return res.status(400).json({ ok: false, error: 'id uuid requerido' });
-      await sql`UPDATE empresas SET estado='INACTIVO', updated_at=NOW() WHERE id=${id}`;
-      return res.status(200).json({ ok: true });
+      const company = await sql`SELECT id, nombre FROM empresas WHERE id=${id} LIMIT 1`;
+      if (!company.length) return res.status(404).json({ ok: false, error: 'empresa no encontrada' });
+      if (text(confirm) !== company[0].nombre) {
+        return res.status(409).json({ ok: false, error: 'confirm debe coincidir con el nombre de la empresa' });
+      }
+
+      const deleted = {};
+      const remove = async (key, query) => {
+        try {
+          const rows = await query;
+          deleted[key] = rows.length;
+        } catch (err) {
+          // Some installations may not have every optional module table yet.
+          if (err && err.code === '42P01') deleted[key] = 0;
+          else throw err;
+        }
+      };
+
+      await remove('auditoria_tecnica', sql`DELETE FROM auditoria_tecnica WHERE empresa_id=${id} RETURNING id`);
+      await remove('motoparts_compatibilidad', sql`DELETE FROM motoparts_part_compatibility WHERE empresa_id=${id} RETURNING id`);
+      await remove('motoparts_motos', sql`DELETE FROM motoparts_motorcycles WHERE empresa_id=${id} RETURNING id`);
+      await remove('motoparts_ubicaciones', sql`DELETE FROM motoparts_locations WHERE empresa_id=${id} RETURNING id`);
+      await remove('wms', sql`DELETE FROM wms_operaciones WHERE empresa_id=${id} RETURNING id`);
+      await remove('traslados', sql`DELETE FROM traslados WHERE empresa_id=${id} RETURNING id`);
+      await remove('compras', sql`DELETE FROM compras WHERE empresa_id=${id} RETURNING id`);
+      await remove('ciclicos', sql`DELETE FROM ciclicos WHERE empresa_id=${id} RETURNING id`);
+      await remove('movimientos', sql`DELETE FROM movimientos WHERE empresa_id=${id} RETURNING id`);
+      await remove('proveedores', sql`DELETE FROM proveedores WHERE empresa_id=${id} RETURNING id`);
+      await remove('clientes', sql`DELETE FROM clientes WHERE empresa_id=${id} RETURNING id`);
+      await remove('articulos', sql`DELETE FROM articulos WHERE empresa_id=${id} RETURNING id`);
+      await remove('ubicaciones', sql`DELETE FROM ubicaciones WHERE empresa_id=${id} RETURNING id`);
+      await remove('usuarios', sql`DELETE FROM usuarios WHERE empresa_id=${id} RETURNING id`);
+
+      const removedCompany = await sql`DELETE FROM empresas WHERE id=${id} RETURNING id, nombre`;
+      return res.status(200).json({ ok: true, company: removedCompany[0], deleted });
     }
 
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
@@ -203,3 +236,4 @@ module.exports = async (req, res) => {
     return res.status(500).json({ ok: false, error: err.message });
   }
 };
+
